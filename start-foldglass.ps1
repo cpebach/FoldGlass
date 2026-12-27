@@ -4,7 +4,7 @@ param([string]$Adb = 'C:\ADB\adb.exe', [string]$Serial)
 $t = if ($Serial) { @('-s', $Serial) } else { @() }
 $apk = Join-Path $PSScriptRoot 'dist\FoldGlass.apk'
 if (-not (& $Adb @t shell pm path com.foldglass)) {
-    if (-not (Test-Path $apk)) { throw 'dist\FoldGlass.apk がありません。先に .\gradlew.bat assembleDebug を実行してください' }
+    if (-not (Test-Path $apk)) { throw 'dist\FoldGlass.apk がありません。リリースからダウンロードして置くか、.\gradlew.bat assembleDebug でビルドしてください' }
     & $Adb @t install -r $apk
     if ($LASTEXITCODE) { throw 'インストールに失敗しました' }
 }
