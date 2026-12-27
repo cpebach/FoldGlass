@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.foldglass'
+    compileSdk 36
+    defaultConfig { applicationId 'com.foldglass'; minSdk 34; targetSdk 36; versionCode 1; versionName '1.0' }
+    buildFeatures { aidl true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError false }
+}
+// Leave the finished APK in dist/.
+def copyApk = tasks.register('copyApk', Copy) {
+    from(layout.buildDirectory.file('outputs/apk/debug/app-debug.apk'))
+    into(rootProject.file('dist'))
+    rename { 'FoldGlass.apk' }
+}
+tasks.matching { it.name == 'assembleDebug' }.configureEach { finalizedBy copyApk }

@@ -1,0 +1,5 @@
+plugins { id 'com.android.application' version '9.1.0' apply false }
+// aidl.exe cannot write paths over 260 characters, so build in a short folder when the project path is long.
+if (rootDir.path.length() > 120) {
+    allprojects { layout.buildDirectory = new File(System.getProperty('java.io.tmpdir'), "FoldGlass-build/${project.name}") }
+}
