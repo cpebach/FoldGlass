@@ -43,11 +43,12 @@ public final class HomeActivity extends Activity {
         grid.setPadding(p, p, p, p);
         grid.setClipToPadding(false);
         setContentView(grid);
-        if (cache != null) show(grid, cache, d);
+        List<App> shown = cache; // what this instance displays; a recreated one starts with nothing
+        if (shown != null) show(grid, shown, d);
         new Thread(() -> {
             List<App> apps = load();
             runOnUiThread(() -> {
-                boolean same = cache != null && names(cache).equals(names(apps));
+                boolean same = shown != null && names(shown).equals(names(apps));
                 cache = apps;
                 if (!same) show(grid, apps, d);
             });

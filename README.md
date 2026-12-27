@@ -9,7 +9,7 @@
 | 項目 | 内容 |
 |---|---|
 | スマホ | au版Galaxy SCG23（Android 16 / One UI 8.5） |
-| グラス | au Smart Glasses（1920×1080 / 60Hz） |
+| グラス | au Smart Glasses、「Air」と認識されるグラス（どちらも1920×1080） |
 | PC | Windows 11、PowerShell 7、ADB |
 
 ほかの機種では確認していません。minSdkは34（Android 14）です。

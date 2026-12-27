@@ -29,6 +29,9 @@ public final class TouchpadActivity extends Activity {
         lp.screenBrightness = 0.15f; // the picture is on the glasses; keep the phone cool
         getWindow().setAttributes(lp);
 
+        // Touches still arrive, but input focus (and with it the keyboard) stays with the app on the glasses.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);

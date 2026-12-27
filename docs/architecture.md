@@ -29,6 +29,7 @@ SCG23（Android 16 / One UI 8.5）で確認した内容です。
 | `ActivityThread` の `mConfigurationController` が空だと、Samsungの独自処理で落ちる | 起動時に設定する |
 | カバー画面の使用中は、起動先がカバー画面へ書き換えられることがある | 起動の前後でタスクの表示先を確かめ、`moveRootTaskToDisplay` で移す |
 | `OPENED` → `CLOSED` でスリープし、約0.5秒でロックされる。画面維持の指定や `fold_lock_behavior_setting` は効かない | ヒンジ角度で閉じ始めを検知し、先に `TENT` 状態を要求する。`TENT` → `CLOSED` ではスリープしない |
+| カバー画面のウィンドウがフォーカスを取ると、グラス側のキーボードが切り離される（`invalid display ID`） | タッチパッドに `FLAG_NOT_FOCUSABLE` を付ける |
 | USBの標準動作がMTPだと、画面ロック時にadbdが再起動する。補助プロセスはadbdと同じcgroupにいる | 標準動作を「充電のみ」にする |
 
 仮想画面には「常にロック解除」のフラグを付けていません。スマホがロックされている間は、グラス側も操作できません。
