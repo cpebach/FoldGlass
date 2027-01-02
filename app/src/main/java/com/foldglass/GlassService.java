@@ -24,6 +24,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -87,6 +88,10 @@ public final class GlassService extends Service implements DisplayManager.Displa
     private CursorView cursor;
     private int glassId = -1, padId = -1, w, ht;
     private float x, y;
+    private IGlassServer used;
+    private boolean restarting;
+    private long restartedAt = -RESTART_GAP;
+    private static final long RESTART_GAP = 60_000;
 
     static void start(Context c, String action) {
         c.startForegroundService(new Intent(c, GlassService.class).setAction(action));
@@ -128,8 +133,16 @@ public final class GlassService extends Service implements DisplayManager.Displa
 
     private void sync() {
         IGlassServer s = ServerProvider.server;
-        if (s == null || !Settings.canDrawOverlays(this)) { stopSelf(); return; }
+        if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
+        if (s == null) { restart(); return; }
+        restarting = false;
         try {
+            if (s != used) {
+                // A new helper has no virtual screen yet; adding the overlay again creates one.
+                removeOverlay();
+                padId = -1;
+                used = s;
+            }
             int ext = s.externalDisplay();
             if (ext != glassId) {
                 removeOverlay();
@@ -145,6 +158,28 @@ public final class GlassService extends Service implements DisplayManager.Displa
                 s.launchOnDisplay(getPackageName() + "/.TouchpadActivity", in);
             }
         } catch (Exception e) { Log.e(TAG, "sync", e); }
+    }
+
+    /** The helper dies with adbd. Start it again and keep the session, unless that fails or it keeps dying. */
+    private void restart() {
+        if (SetupService.busy) return;
+        long now = SystemClock.elapsedRealtime();
+        if (restarting ? SetupService.message == null && now - restartedAt < 5000
+                : SetupService.ready(this) && now - restartedAt >= RESTART_GAP) {
+            if (!restarting) {
+                Log.w(TAG, "helper died, starting it again");
+                restarting = true;
+                restartedAt = now;
+                SetupService.message = null;
+                try { SetupService.start(this); }
+                catch (RuntimeException e) { Log.e(TAG, "restart", e); stopSelf(); return; }
+            }
+            h.removeCallbacks(sync);
+            h.postDelayed(sync, 5000);
+            return;
+        }
+        Log.w(TAG, "helper gone, ending the session");
+        stopSelf();
     }
 
     private void addOverlay(int id) {

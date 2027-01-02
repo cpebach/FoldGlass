@@ -21,7 +21,7 @@ public final class ServerProvider extends ContentProvider {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final IBinder ALIVE = new Binder();
 
-    private static void changed() { MAIN.post(() -> { for (Runnable r : listeners) r.run(); }); }
+    static void changed() { MAIN.post(() -> { for (Runnable r : listeners) r.run(); }); }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {
         if (Binder.getCallingUid() != Process.SHELL_UID) throw new SecurityException("shell only");

@@ -1,4 +1,11 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        // Only for the ADB client library, which is published nowhere else.
+        maven { url = 'https://jitpack.io'; content { includeGroupByRegex 'com\\.github\\.MuntashirAkon.*' } }
+    }
+}
 rootProject.name = 'FoldGlass'
 include ':app'

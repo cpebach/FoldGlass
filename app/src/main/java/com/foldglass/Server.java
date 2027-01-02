@@ -41,16 +41,25 @@ public final class Server extends IGlassServer.Stub {
     private int width, height;
     private long downTime;
 
+    /**
+     * Also goes to /data/local/tmp/foldglass.log. Every exit of our own is noted there, so a log that just stops means
+     * that the system killed this process, which happens whenever adbd stops or restarts.
+     */
+    private static void note(String s, Throwable t) {
+        Log.println(t == null ? Log.INFO : Log.ERROR, TAG, t == null ? s : s + "\n" + Log.getStackTraceString(t));
+        System.out.println(java.time.LocalDateTime.now().withNano(0) + " " + s + (t == null ? "" : ": " + t));
+    }
+
     public static void main(String[] args) {
+        Thread.setDefaultUncaughtExceptionHandler((thread, t) -> { note("crashed, exiting", t); System.exit(1); });
         try {
             Looper.prepareMainLooper();
             Server s = new Server(shellContext());
             s.push();
-            Log.i(TAG, "ready");
-            System.out.println("FoldGlass server ready");
+            note("FoldGlass server ready, pid " + android.os.Process.myPid(), null);
             Looper.loop();
         } catch (Throwable t) {
-            Log.e(TAG, "fatal", t);
+            note("fatal, exiting", t);
             t.printStackTrace();
             System.exit(1);
         }
@@ -117,18 +126,35 @@ public final class Server extends IGlassServer.Stub {
 
     private void clientDied() {
         release();
-        main.postDelayed(() -> {
+        reconnects = 0;
+        main.removeCallbacks(reconnect);
+        main.postDelayed(reconnect, 3000);
+    }
+
+    /** One failure is no reason to quit: the app may be in the middle of an update, or slow to start. */
+    private static final int MAX_RECONNECTS = 12;
+    private int reconnects;
+    private final Runnable reconnect = new Runnable() {
+        @Override public void run() {
             try {
                 ApplicationInfo ai = context.getPackageManager().getApplicationInfo(PKG, 0);
                 // Respect a force stop: do not bring the app back.
-                if ((ai.flags & ApplicationInfo.FLAG_STOPPED) != 0) System.exit(0);
+                if ((ai.flags & ApplicationInfo.FLAG_STOPPED) != 0) {
+                    note("app was force stopped, exiting", null);
+                    System.exit(0);
+                }
                 push();
+                note("reconnected to the app", null);
             } catch (Throwable t) {
-                Log.e(TAG, "client gone, exiting", t);
-                System.exit(0);
+                if (++reconnects >= MAX_RECONNECTS) {
+                    note("app unreachable, exiting", t);
+                    System.exit(0);
+                }
+                note("reconnect " + reconnects + " failed", t);
+                main.postDelayed(this, Math.min(30_000, 3000L << Math.min(reconnects, 4)));
             }
-        }, 3000);
-    }
+        }
+    };
 
     private void check() {
         int uid = Binder.getCallingUid();
@@ -160,6 +186,7 @@ public final class Server extends IGlassServer.Stub {
         }
     }
 
+    @Override public String apk() { check(); return System.getenv("CLASSPATH"); }
     @Override public int externalDisplay() { check(); return find(TYPE_EXTERNAL); }
     @Override public int internalDisplay() { check(); return Math.max(0, find(TYPE_INTERNAL)); }
 

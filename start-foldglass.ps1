@@ -9,7 +9,7 @@ if (-not (& $Adb @t shell pm path com.foldglass)) {
     if ($LASTEXITCODE) { throw 'インストールに失敗しました' }
 }
 & $Adb @t shell appops set com.foldglass SYSTEM_ALERT_WINDOW allow
-& $Adb @t shell 'pkill -f [c]om.foldglass.Server'
+& $Adb @t shell 'pkill -f [c]om.foldglass.Server && echo stopped for a restart >>/data/local/tmp/foldglass.log; mv -f /data/local/tmp/foldglass.log /data/local/tmp/foldglass.log.1 2>/dev/null'
 & $Adb @t shell 'CLASSPATH=$(pm path com.foldglass | head -1 | cut -d: -f2) setsid nohup app_process /system/bin com.foldglass.Server >/data/local/tmp/foldglass.log 2>&1 </dev/null &'
 Start-Sleep 3
 & $Adb @t shell cat /data/local/tmp/foldglass.log

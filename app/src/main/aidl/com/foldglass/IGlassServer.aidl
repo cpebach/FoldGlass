@@ -18,4 +18,6 @@ interface IGlassServer {
     /** Holds the TENT device state while the phone is being closed, so that closing does not sleep it. */
     oneway void holdTent(boolean hold);
     void linkClient(IBinder client);
+    /** Path of the APK this helper was started from. Keep new methods last: an older helper may still be running. */
+    String apk();
 }
