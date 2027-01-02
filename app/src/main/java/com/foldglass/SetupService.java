@@ -50,6 +50,7 @@ public final class SetupService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AdbMdns pairing;
     private int pairPort = -1;
+    private String trigger, route, portError;
 
     /** Whether this app has been paired and can start the helper by itself. */
     static boolean ready(Context c) {
@@ -58,7 +59,8 @@ public final class SetupService extends Service {
     }
 
     static void pair(Context c) { c.startForegroundService(intent(c, PAIR)); }
-    static void start(Context c) { c.startForegroundService(intent(c, START)); }
+    /** why is shown in the history. */
+    static void start(Context c, String why) { c.startForegroundService(intent(c, START).putExtra("why", why)); }
 
     /** Whether the helper may be started through a fixed ADB port, which needs no Wi-Fi. Off unless the user wants it. */
     static boolean withoutWifi(Context c) { return prefs(c).getBoolean("tcp", false); }
@@ -86,8 +88,10 @@ public final class SetupService extends Service {
             CharSequence code = RemoteInput.getResultsFromIntent(i) == null ? ""
                     : RemoteInput.getResultsFromIntent(i).getCharSequence(CODE, "");
             int port = pairPort;
+            trigger = "ペア設定";
             run(code.toString().replaceAll("\\D", ""), port, false);
         } else if (START.equals(a) || APPLY.equals(a)) {
+            trigger = i.hasExtra("why") ? i.getStringExtra("why") : "設定の切り替え";
             run(null, -1, APPLY.equals(a));
         } else {
             show("終了します", null);
@@ -118,8 +122,9 @@ public final class SetupService extends Service {
         message = null;
         show("補助プロセスを起動しています", null);
         ServerProvider.changed();
+        route = portError = null;
         Thread work = new Thread(() -> {
-            String error = null;
+            String error = null, brief = null;
             boolean retry = false;
             try {
                 if (code != null) {
@@ -135,10 +140,15 @@ public final class SetupService extends Service {
                 startHelper(apply);
             } catch (Problem e) {
                 error = e.getMessage();
+                brief = e.brief;
             } catch (Exception e) {
                 Log.w(TAG, "setup", e);
                 error = "補助プロセスを起動できませんでした（" + e + "）";
+                brief = error;
             }
+            History.stopping = null;
+            if (error != null) History.result(this, false, trigger, failure(brief));
+            else if (route != null) History.result(this, true, trigger, route + "から起動");
             String result = error;
             boolean again = retry;
             main.post(() -> {
@@ -157,6 +167,11 @@ public final class SetupService extends Service {
         main.postDelayed(work::interrupt, 100_000);
     }
 
+    private String failure(String error) {
+        return (History.usbDebugging(this) ? "" : "USBデバッグがオフ。")
+                + (portError == null ? "" : PORT + "番ポート: " + portError + "。") + error;
+    }
+
     private void finish(String error) {
         stopPairing();
         message = error;
@@ -172,14 +187,16 @@ public final class SetupService extends Service {
         // If only the app was restarted, the helper is still alive and reports back by itself after 3 seconds.
         while (ServerProvider.server == null
                 && SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() < 6000) Thread.sleep(100);
+        if (ServerProvider.server == null) History.missing(this);
         if (current() && !apply) return;
         boolean tcp = withoutWifi(this);
         // The helper usually ends because adbd is restarting, so wait for a port that was open since the last boot.
         boolean opened = prefs(this).getInt("tcpBoot", -1) == boot();
         try (Adb adb = tcp || apply ? local(opened ? 10000 : 0) : null) {
-            if (adb != null && tcp) { launch(adb); return; }
+            if (adb != null && tcp) { launch(adb, PORT + "番ポート"); return; }
             if (adb != null) {
                 prefs(this).edit().remove("tcpBoot").commit();
+                History.stopping = "「Wi-Fiなしでも復旧する」をオフにした";
                 adb.send("usb:", 3000); // closes the port by restarting adbd, which ends the helper too
                 Thread.sleep(1500);
             }
@@ -187,19 +204,20 @@ public final class SetupService extends Service {
         boolean turnedOn = false;
         try {
             if (Settings.Global.getInt(getContentResolver(), WIFI_ADB, 0) == 0) {
-                if (!onWifi()) throw new Problem("Wi-Fiにつないでから、もう一度起動してください（つなぐのは起動するときだけです）");
+                if (!onWifi()) throw new Problem("Wi-Fiにつないでから、もう一度起動してください（つなぐのは起動するときだけです）", "Wi-Fi未接続");
                 if (!ready(this)) throw new Problem("開発者向けオプションの「ワイヤレスデバッグ」をオンにしてください");
                 Settings.Global.putInt(getContentResolver(), WIFI_ADB, 1);
                 turnedOn = true;
             }
             try (Adb adb = connect()) {
-                if (!tcp) { launch(adb); return; }
+                if (!tcp) { launch(adb, "Wi-Fi経由"); return; }
+                if (ServerProvider.server != null) History.stopping = PORT + "番ポートを開くための起動し直し";
                 adb.send("tcpip:" + PORT, 3000); // restarts adbd; the port stays open across its restarts until the phone reboots
             }
             try (Adb adb = local(15000)) {
-                if (adb != null) { launch(adb); return; }
+                if (adb != null) { launch(adb, "Wi-Fi経由で" + PORT + "番ポートを開き、そこ"); return; }
             }
-            try (Adb adb = connect()) { launch(adb); }
+            try (Adb adb = connect()) { launch(adb, "Wi-Fi経由"); }
             throw new Problem("補助プロセスは起動しましたが、Wi-Fiなしで復旧するためのポートを開けませんでした");
         } finally {
             // Without USB debugging, turning this off stops adbd and the helper with it.
@@ -218,6 +236,7 @@ public final class SetupService extends Service {
             try {
                 if (adb.connect(HOST, PORT)) {
                     Log.i(TAG, "connected to port " + PORT);
+                    portError = null;
                     prefs(this).edit().putInt("tcpBoot", boot()).commit();
                     return adb;
                 }
@@ -226,6 +245,7 @@ public final class SetupService extends Service {
                 throw e;
             } catch (Exception e) {
                 Log.i(TAG, "port " + PORT + ": " + e);
+                portError = why(e);
             }
             adb.close();
             if (SystemClock.elapsedRealtime() >= until) return null;
@@ -233,11 +253,20 @@ public final class SetupService extends Service {
         }
     }
 
-    private void launch(Adb adb) throws Exception {
+    private static String why(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.net.ConnectException) return "閉じている";
+            if (t.getClass().getSimpleName().equals("AdbAuthenticationFailedException")) return "許可が取り消されている";
+        }
+        return "接続エラー（" + e + "）";
+    }
+
+    private void launch(Adb adb, String from) throws Exception {
         // Lets the next start turn wireless debugging on by itself.
         adb.run("pm grant " + getPackageName() + " " + Manifest.permission.WRITE_SECURE_SETTINGS);
         adb.run("appops set " + getPackageName() + " SYSTEM_ALERT_WINDOW allow");
         if (current()) return;
+        if (ServerProvider.server != null) History.stopping = "アプリの更新に伴う起動し直し";
         // Why the last one ended; see Server.note().
         Log.i(TAG, "previous helper: " + adb.run("tail -n 5 " + LOG));
         adb.run("pkill -f [c]om.foldglass.Server && echo stopped for a restart >>" + LOG);
@@ -253,6 +282,7 @@ public final class SetupService extends Service {
                 throw new Problem("補助プロセスが応答しません: " + adb.run("tail -c 300 " + LOG));
             Thread.sleep(100);
         }
+        route = from;
     }
 
     /** Whether the running helper was started from the installed APK, not from the one before an update. */
@@ -327,7 +357,12 @@ public final class SetupService extends Service {
     @Override public void onDestroy() { stopPairing(); super.onDestroy(); }
 
     /** A failure whose message is meant for the user. */
-    private static final class Problem extends Exception { Problem(String m) { super(m); } }
+    private static final class Problem extends Exception {
+        /** For the history. */
+        final String brief;
+        Problem(String m) { this(m, m); }
+        Problem(String m, String brief) { super(m); this.brief = brief; }
+    }
 
     private final class Adb extends AbsAdbConnectionManager {
         private final AdbKey id;

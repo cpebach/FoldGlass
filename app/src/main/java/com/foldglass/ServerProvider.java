@@ -26,11 +26,13 @@ public final class ServerProvider extends ContentProvider {
     @Override public Bundle call(String method, String arg, Bundle extras) {
         if (Binder.getCallingUid() != Process.SHELL_UID) throw new SecurityException("shell only");
         IBinder b = extras == null ? null : extras.getBinder("server");
+        if ("clues".equals(method) && extras != null) { History.clues(getContext(), extras); return null; }
         if (!"attach".equals(method) || b == null) return null;
         try {
             IGlassServer s = IGlassServer.Stub.asInterface(b);
-            b.linkToDeath(() -> { if (server == s) { server = null; changed(); } }, 0);
+            b.linkToDeath(() -> { if (server == s) { server = null; History.died(getContext()); changed(); } }, 0);
             s.linkClient(ALIVE);
+            History.attached(getContext(), extras.getLong("started"));
             server = s;
             changed();
         } catch (RemoteException ignored) { }

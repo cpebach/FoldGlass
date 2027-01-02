@@ -53,6 +53,10 @@ public final class MainActivity extends Activity {
             else confirmOff();
         });
         l.addView(offline);
+        Button history = new Button(this);
+        history.setText("停止と復旧の履歴");
+        history.setOnClickListener(v -> showHistory());
+        l.addView(history);
         ScrollView s = new ScrollView(this);
         s.setFillViewport(true);
         s.addView(l);
@@ -62,8 +66,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); auto = i.getBooleanExtra("auto", false); }
-    @Override protected void onStart() { super.onStart(); tried = false; }
-    @Override protected void onResume() { super.onResume(); ServerProvider.listeners.add(refresh); refresh(); }
+    @Override protected void onResume() { super.onResume(); tried = false; ServerProvider.listeners.add(refresh); refresh(); }
     @Override protected void onPause() { ServerProvider.listeners.remove(refresh); super.onPause(); }
 
     private void refresh() {
@@ -75,6 +78,7 @@ public final class MainActivity extends Activity {
                 + (overlay ? "\n✓ 重ねて表示 許可済み" : "\n✗ 重ねて表示 未許可")
                 + (s == null ? "" : ext > 0 ? "\n✓ グラス 接続中" : "\n✗ グラス 未接続"));
         boolean ready = SetupService.ready(this), current = s != null && SetupService.current(this);
+        if (s != null) History.seen(this);
         if (current) tried = false; // start it again if it stops while this screen is open
         if (Settings.Global.getInt(getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 0)
             status.append("\n✗ USBデバッグ オフ（Wi-Fiが切れると補助プロセスも止まります。オンにしてください）");
@@ -87,10 +91,10 @@ public final class MainActivity extends Activity {
         offline.setEnabled(!SetupService.busy);
         offline.setChecked(SetupService.withoutWifi(this));
         setup.setText(!ready ? "この端末だけで起動できるようにする" : s == null ? "補助プロセスを起動" : "補助プロセスを起動し直す");
-        setup.setOnClickListener(v -> { if (ready) SetupService.start(this); else pair(); });
+        setup.setOnClickListener(v -> { if (ready) SetupService.start(this, "ボタンを押した"); else pair(); });
         if (ready && !current && !tried && !SetupService.busy) {
             tried = true;
-            SetupService.start(this);
+            SetupService.start(this, "アプリを表示中");
             return;
         }
         if (SetupService.busy) { go.setEnabled(false); return; }
@@ -105,6 +109,14 @@ public final class MainActivity extends Activity {
         go.setEnabled(s != null && ext > 0);
         go.setOnClickListener(v -> GlassService.start(this, GlassService.PAD));
         if (auto && go.isEnabled()) { auto = false; go.performClick(); }
+    }
+
+    private void showHistory() {
+        String text = History.text(this);
+        new AlertDialog.Builder(this).setTitle("停止と復旧の履歴").setMessage(text)
+                .setPositiveButton("閉じる", null)
+                .setNeutralButton("コピー", (d, w) -> getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("FoldGlass", text))).show();
     }
 
     /** Turning this off closes the port at once, and only Wi-Fi or a PC can open it again. */

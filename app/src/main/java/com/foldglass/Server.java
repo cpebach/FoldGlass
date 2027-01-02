@@ -56,6 +56,7 @@ public final class Server extends IGlassServer.Stub {
             Looper.prepareMainLooper();
             Server s = new Server(shellContext());
             s.push();
+            new Thread(s::clues, "clues").start();
             note("FoldGlass server ready, pid " + android.os.Process.myPid(), null);
             Looper.loop();
         } catch (Throwable t) {
@@ -101,8 +102,58 @@ public final class Server extends IGlassServer.Stub {
         return new AttributionSource.Builder(2000).setPackageName("com.android.shell").build();
     }
 
+    private final long started = SystemClock.elapsedRealtime();
+
     /** Hands our binder to the app through its (shell-only) provider. */
     private void push() throws Exception {
+        Bundle b = new Bundle();
+        b.putBinder("server", this);
+        b.putLong("started", started);
+        tell("attach", b);
+    }
+
+    /** Tells the app what is left of the previous helper's end. Only the shell can read these. */
+    private void clues() {
+        Bundle b = new Bundle();
+        try {
+            List<String> log = run("tail", "-n", "60", "/data/local/tmp/foldglass.log.1");
+            log.removeIf(l -> !l.contains("exiting") && !l.contains("stopped for a restart"));
+            b.putString("last", log.isEmpty() ? "" : log.get(log.size() - 1));
+            String pid = run("pidof", "adbd").get(0).trim();
+            // Field 22 is the start time in ticks (1/100 s) since boot.
+            b.putLong("adbd", Long.parseLong(run("cat", "/proc/" + pid + "/stat").get(0).split(" ")[21]) * 10);
+            tell("clues", b); // reading the system log takes a second or two, and this process may not live that long
+            List<Long> times = new java.util.ArrayList<>();
+            List<String> codes = new java.util.ArrayList<>();
+            for (String line : run("logcat", "-d", "-v", "epoch", "-b", "main,system", "-s", "AdbService:D", "UsbDeviceManager:D", "adbd:I")) {
+                java.util.regex.Matcher m = SWITCH.matcher(line);
+                if (!m.matches()) continue;
+                String what = m.group(3);
+                String code = what.startsWith("adbd restarting in") ? "command" : what.startsWith("setUsbConfig(none)") ? "usb-mode"
+                        : !what.startsWith("setAdbEnabled(false)") ? null : what.endsWith("transportType=0") ? "usb-off"
+                        : what.contains("mIsAdbUsbEnabled=false") ? "wifi-off" : null;
+                if (code == null) continue;
+                times.add(Long.parseLong(m.group(1)) * 1000 + Long.parseLong(m.group(2)));
+                codes.add(code);
+            }
+            b.putLongArray("times", times.stream().mapToLong(Long::longValue).toArray());
+            b.putStringArray("codes", codes.toArray(new String[0]));
+            b.putBoolean("final", true);
+            tell("clues", b);
+        } catch (Exception e) { note("clues", e); }
+    }
+
+    private static final java.util.regex.Pattern SWITCH =
+            java.util.regex.Pattern.compile("\\s*(\\d+)\\.(\\d{3})\\s+\\d+\\s+\\d+ \\w (?:AdbService|UsbDeviceManager|adbd)\\s*: (.*?)\\s*");
+
+    private static List<String> run(String... command) throws Exception {
+        Process p = new ProcessBuilder(command).redirectError(new java.io.File("/dev/null")).start();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+            return r.lines().collect(java.util.stream.Collectors.toList());
+        }
+    }
+
+    private static void tell(String method, Bundle b) throws Exception {
         Object am = Class.forName("android.app.ActivityManager").getDeclaredMethod("getService").invoke(null);
         Class<?> iam = Class.forName("android.app.IActivityManager");
         IBinder token = new Binder();
@@ -112,12 +163,10 @@ public final class Server extends IGlassServer.Stub {
         Field pf = holder.getClass().getDeclaredField("provider");
         pf.setAccessible(true);
         Object provider = pf.get(holder);
-        Bundle b = new Bundle();
-        b.putBinder("server", this);
         try {
             Class.forName("android.content.IContentProvider")
                     .getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
-                    .invoke(provider, source(), AUTH, "attach", null, b);
+                    .invoke(provider, source(), AUTH, method, null, b);
         } finally {
             iam.getMethod("removeContentProviderExternalAsUser", String.class, IBinder.class, int.class)
                     .invoke(am, AUTH, token, 0);
@@ -137,9 +186,8 @@ public final class Server extends IGlassServer.Stub {
     private final Runnable reconnect = new Runnable() {
         @Override public void run() {
             try {
-                ApplicationInfo ai = context.getPackageManager().getApplicationInfo(PKG, 0);
                 // Respect a force stop: do not bring the app back.
-                if ((ai.flags & ApplicationInfo.FLAG_STOPPED) != 0) {
+                if (stopped()) {
                     note("app was force stopped, exiting", null);
                     System.exit(0);
                 }
@@ -155,6 +203,13 @@ public final class Server extends IGlassServer.Stub {
             }
         }
     };
+
+    /** ApplicationInfo is cached in this process and may not show a recent force stop, so ask the system where possible. */
+    private boolean stopped() throws Exception {
+        android.content.pm.PackageManager pm = context.getPackageManager();
+        if (android.os.Build.VERSION.SDK_INT >= 35) return pm.isPackageStopped(PKG);
+        return (pm.getApplicationInfo(PKG, 0).flags & ApplicationInfo.FLAG_STOPPED) != 0;
+    }
 
     private void check() {
         int uid = Binder.getCallingUid();

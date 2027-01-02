@@ -171,7 +171,7 @@ public final class GlassService extends Service implements DisplayManager.Displa
                 restarting = true;
                 restartedAt = now;
                 SetupService.message = null;
-                try { SetupService.start(this); }
+                try { SetupService.start(this, "グラスの使用中"); }
                 catch (RuntimeException e) { Log.e(TAG, "restart", e); stopSelf(); return; }
             }
             h.removeCallbacks(sync);
@@ -179,6 +179,7 @@ public final class GlassService extends Service implements DisplayManager.Displa
             return;
         }
         Log.w(TAG, "helper gone, ending the session");
+        if (!restarting && now - restartedAt < RESTART_GAP) History.note(this, "60秒以内に再び止まったため、グラス表示を終了");
         stopSelf();
     }
 
